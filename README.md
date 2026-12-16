@@ -631,3 +631,55 @@ arduino-cli upload -p /dev/ttyUSB0 --fqbn CubeCell:CubeCell:CubeCell-Board .
 ```
 
 **Regla de oro**: `RSSI=-102 dBm SNR=5.5 dB status=OK` = ACK recibido, medición válida; `status=NO_ACK` = sin enlace de bajada en ese ciclo (borde de cobertura o gateway fuera).
+
+## Ficha de evaluación
+
+**Madurez global: 4.3/5**
+
+| Criterio | Nota | Evidencia |
+|---|---:|---|
+| Madurez | 4/5 | Validado en hardware real con el UG56: BOOT, sesión restaurada, dos mediciones con ACK y RSSI/SNR decrecientes. Prototipo de campo sin tests automatizados. |
+| Reproducibilidad | 4/5 | RadioLib 7.7.1, AU915 FSB2, SF7 fijo y core CubeCell 1.4.0 fijados; requiere placa HTCC-AB01, gateway UG56 y credenciales fuera de git. |
+| Documentación | 5/5 | README extenso con formato serial, pinout, calibración y problemas; datasheet, developer y BITACORA con decisiones y evidencia real. |
+| Honestidad de límites | 5/5 | Declara que mide bajada gateway→nodo en SF7, que NO_ACK no entrega señal, que no procesa downlinks de aplicación y que no usa deep sleep. |
+| Valor demostrativo | 4/5 | Convierte una placa LoRaWAN en un medidor de cobertura de bajo costo con teléfono y OTG, útil para faena y levantamientos de enlace. |
+| Facilidad de despliegue | 4/5 | Compilar y cargar con arduino-cli es directo; solo hay que copiar credentials.h, enrolar el nodo en el NS del UG56 y abrir una app serial 115200 8N1. |
+
+Instrumento de campo sencillo y bien documentado para medir la cobertura de bajada de un gateway LoRaWAN mientras se camina, con una salida serial que una app de teléfono puede registrar directamente.
+
+## Lo que no funcionó
+
+### v1.0 · serial — Líneas corruptas con %lu y %s
+
+El core CubeCell 1.4.0 envuelve snprintf con tiny-printf (--wrap=snprintf) y corrompe los formatos largos, así que las líneas de medición salían truncadas. Se aisló la salida en formatLine() usando vsnprintf de newlib sobre un buffer estático de 128 bytes.
+
+### v1.0 · sesión — DevNonce repetido tras cada reinicio (-1116)
+
+Sin persistencia, cada arranque hacía un join nuevo y el Network Server embebido del UG56 respondía -1116 NO_JOIN_ACCEPT por nonce repetido. Se persistieron sesión y nonces en EEPROM emulada (offset 64, magics 0x5A/0x5B) con el mismo layout que el proyecto térmico de referencia.
+
+### v1.0 · radio — RSSI y SNR llegaban como cero
+
+Leer radio.getRSSI() y radio.getSNR() después de radio.sleep() devolvía valores inválidos. La medición se toma inmediatamente después de que sendReceive() confirma la recepción del ACK/downlink y antes de apagar la radio.
+
+### v1.0 · campo — RSSI de laboratorio y 30 s que se estiran
+
+El gateway debe quedar con el NS embebido activo y el nodo enrolado; sin ACK solo se puede reportar NO_ACK, no un RSSI. Además el intervalo de 30 s se completa tras el join y la ventana RX, con backoff de re-join 10→20→40→80→120 s.
+
+## Preguntas típicas
+
+**¿Qué mide exactamente?**
+
+Mide el RSSI y el SNR del ACK/downlink que el gateway UG56 envía al nodo después de un uplink confirmado, en SF7 y AU915 sub-banda 2. Es la señal de bajada gateway→nodo, no el RSSI del uplink.
+
+**¿Qué necesito para usarlo?**
+
+Una HTCC-AB01 con el firmware y antena 915 MHz, un teléfono con OTG y una app serial (por ejemplo Serial USB Terminal) a 115200 8N1, y un gateway Milesight UG56 con el nodo enrolado y su Network Server embebido activo.
+
+**¿Cómo leo las mediciones?**
+
+Por el puerto USB-CDC (CP2102 de la placa): una línea por ciclo, como <code>[MEAS] #0001 up=3434ms RSSI=-24 dBm SNR=10.0 dB SF=7 status=OK</code>. Si no llega ACK, aparece <code>status=NO_ACK</code> y RSSI/SNR como N/A.
+
+**¿Por qué guarda la sesión en EEPROM?**
+
+Para reanudar la sesión LoRaWAN sin hacer un join nuevo en cada reinicio y evitar el error -1116 por DevNonce repetido. También guarda nonces cuando un join falla.
+

@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 630" font-family="Space Grotesk,Inter,sans-serif">
+<rect width="1200" height="630" fill="#05070c"/>
+<circle cx="1040" cy="100" r="260" fill="#22D3EE" opacity=".09"/>
+<text x="76" y="150" fill="#22D3EE" font-size="22" font-family="JetBrains Mono,monospace" letter-spacing="4">HELTEC CUBECELL · LORAWAN · FIELD TOOL</text>
+<text x="76" y="245" fill="#e8edf6" font-size="62" font-weight="700">LoRa RSSI Scanner</text>
+<text x="76" y="305" fill="#9db4bd" font-size="26">Cobertura de gateway cada 30 s, directo al teléfono por USB serial.</text>
+<rect x="76" y="370" width="1048" height="88" rx="16" fill="#0b1622" stroke="#22D3EE"/>
+<text x="108" y="424" fill="#22D3EE" font-size="25" font-family="JetBrains Mono,monospace">[MEAS] #0001 RSSI=-24 dBm SNR=10.0 dB SF=7 status=OK</text>
+<text x="76" y="540" fill="#9db4bd" font-size="21">HTCC_AB01_LoRa_RSSI_Scanner · AU915 FSB2 · OTAA · RadioLib 7.7.1</text>
+</svg>

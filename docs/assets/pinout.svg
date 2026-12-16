@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 720" font-family="Inter,sans-serif">
+<rect width="1100" height="720" rx="24" fill="#05070c"/>
+<text x="56" y="76" fill="#22D3EE" font-size="16" font-family="JetBrains Mono,monospace" letter-spacing="3">HTCC-AB01 · PINOUT Y CONEXIONES DE CAMPO</text>
+<text x="56" y="126" fill="#e8edf6" font-size="38" font-weight="700">Heltec CubeCell HTCC-AB01</text>
+<rect x="330" y="190" width="440" height="390" rx="26" fill="#0b1622" stroke="#22D3EE" stroke-width="2.5"/>
+<rect x="760" y="330" width="150" height="74" rx="10" fill="#08111a" stroke="#5B7C99"/>
+<text x="835" y="374" text-anchor="middle" fill="#e8edf6" font-size="18">USB-C / CP2102</text>
+<text x="700" y="230" fill="#9db4bd" font-size="15">Antena 915 MHz · IPEX</text>
+<circle cx="700" cy="262" r="16" fill="#22D3EE"/>
+<text x="550" y="245" text-anchor="middle" fill="#e8edf6" font-size="25" font-weight="700">CubeCell</text>
+<text x="550" y="278" text-anchor="middle" fill="#9db4bd" font-size="17">ASR6502 + SX1262</text>
+<text x="550" y="340" text-anchor="middle" fill="#22D3EE" font-size="16" font-family="JetBrains Mono,monospace">OTAA · AU915 FSB2</text>
+<text x="550" y="372" text-anchor="middle" fill="#22D3EE" font-size="16" font-family="JetBrains Mono,monospace">SF7 · Clase A · 30 s</text>
+<text x="550" y="405" text-anchor="middle" fill="#9db4bd" font-size="15">EEPROM emulada: sesión + nonces</text>
+<text x="550" y="495" text-anchor="middle" fill="#9db4bd" font-size="15">Alimentación por USB OTG desde el teléfono</text>
+<g fill="#9db4bd" font-size="15">
+<text x="56" y="240">1 · USB-C al teléfono (adaptador OTG)</text>
+<text x="56" y="275">2 · Antena 915 MHz en conector IPEX</text>
+<text x="56" y="310">3 · SIM/EEPROM no requerida</text>
+<text x="56" y="345">4 · Serial: 115200 8N1, una línea [MEAS]</text>
+<text x="56" y="380">5 · Botón USER para reset / boot</text>
+<text x="940" y="470">No energizar sin antena.</text>
+<text x="940" y="500">RSSI = bajada</text>
+<text x="940" y="530">gateway → nodo.</text>
+</g>
+</svg>
