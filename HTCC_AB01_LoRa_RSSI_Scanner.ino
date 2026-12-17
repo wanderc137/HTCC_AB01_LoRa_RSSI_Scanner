@@ -1,5 +1,5 @@
 /*
- * HTCC_AB01_LoRa_RSSI_Scanner.ino — Medidor Portátil de Cobertura LoRaWAN v1.0
+ * HTCC_AB01_LoRa_RSSI_Scanner.ino — Medidor Portátil de Cobertura LoRaWAN v1.1
  * ============================================================================
  * Plataforma : Heltec CubeCell HTCC-AB01 (ASR6501 + SX1262, SiP)
  * Stack      : RadioLib 7.7.1 (LoRaWANNode, OTAA, Clase A)
@@ -7,13 +7,15 @@
  * Gateway    : Milesight UG56 (Network Server embebido)
  * Serial     : 115200 8N1 (USB-UART CP2102 -> teléfono Android OTG)
  *
- * Ciclo cada 30 s:
+ * Ciclo cada 30 s (doble medición):
  *   1. Uplink CONFIRMADO fPort 1, payload 1 byte (contador de mediciones)
  *   2. Espera ACK/downlink (node.sendReceive)
  *   3. Si hay downlink (retorno > 0): lee radio.getRSSI()/getSNR()
- *      INMEDIATAMENTE (antes de radio.sleep())
- *   4. Imprime línea [MEAS] ... status=OK o NO_ACK
- *   5. radio.sleep() y espera hasta completar 30 s (sin deep sleep del MCU)
+ *      INMEDIATAMENTE (antes de radio.sleep()) -> porcentaje bajada
+ *   4. Si el downlink es de aplicación fPort 2 (4 bytes), parsea el RSSI/SNR
+ *      del uplink medido por el gateway -> porcentaje subida
+ *   5. Imprime [NNN]:->XX%,<-YY% (o variantes N/A) y radio.sleep()
+ *   6. Espera hasta completar 30 s (sin deep sleep del MCU)
  *
  * Persistencia de sesión (EEPROM emulada, offset 64):
  *   magic 0x5A 0x5B = join completo (nonces + session)
@@ -29,15 +31,16 @@
 #include <EEPROM.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <string.h>
 #include "credentials.h"
 
 /* Diagnóstico serial */
-#define debug(fmt, ...) Serial.printf(fmt, ##__VA_ARGS__)
+#define debug(fmt, ...) do { } while (0)   /* salida mínima: solo línea de medición */
 
 /* ------------------------------------------------------------------ */
 /* Constantes de configuración                                         */
 /* ------------------------------------------------------------------ */
-#define FW_VERSION              "1.0"
+#define FW_VERSION              "1.1"
 #define SERIAL_BAUD             115200
 #define MEASURE_INTERVAL_MS     30000UL    /* 30 s entre mediciones */
 #define JOIN_RETRY_BASE_MS      10000UL    /* backoff inicial 10 s */
@@ -72,6 +75,12 @@
 #define UPLINK_FPORT            1
 #define UPLINK_CONFIRMED        true
 
+/* Downlink de aplicacion que devuelve el gateway con RSSI/SNR del uplink:
+ * byte0 = eco del contador del uplink, byte1 = RSSI int8 (dBm),
+ * bytes2-3 = SNR x10 int16 little-endian. */
+#define DL_FPORT                2
+#define DL_PAYLOAD_LEN          4
+
 /* ------------------------------------------------------------------ */
 /* Radio SX1262 en el SiP ASR6501 (pines internos, no reasignables)    */
 /*   NSS=P4_3=35, DIO1=P4_6=38, RST=P5_7=47, BUSY=P4_7=39               */
@@ -91,6 +100,8 @@ LoRaWANNode node(&radio, &Region, subBand);
 static uint8_t  downlinkData[256];
 static size_t   downlinkLen = 0;
 static char     lineBuf[128];
+
+static LoRaWANEvent_t eventDown;
 
 static uint32_t gMeasCount = 0;            /* contador de mediciones */
 static uint16_t gUplinksSinceSave = 0;     /* uplinks desde último guardado */
@@ -287,7 +298,7 @@ static int roundToTenths(float v)
 }
 
 /* ------------------------------------------------------------------ */
-/* Impresión de líneas [MEAS]                                          */
+/* Impresión de líneas de medición [NNN]:->XX%,<-YY%                  */
 /* ------------------------------------------------------------------ */
 /* Formatea con vsnprintf de libc (newlib).
  * IMPORTANTE: el core CubeCell enlaza `--wrap=snprintf` a una implementación
@@ -302,20 +313,33 @@ static int formatLine(const char* fmt, ...)
     return n;
 }
 
-static void printMeasOk(uint32_t seq, uint32_t upMs, int rssiDbm, int snrTenths)
+/* Nivel 0..100% de fuerza de la señal de bajada (gateway -> nodo).
+ * 100% = -30 dBm o mejor; 0% = -123 dBm o peor (sensibilidad SF7 SX1262).
+ * Aprox: 100% muy cerca, ~50% zona media, <20% cerca de perder enlace. */
+static int rssiToLevel(int rssiDbm)
 {
-    int snrAbs = (snrTenths < 0) ? -snrTenths : snrTenths;
-    formatLine("[MEAS] #%04lu up=%lums RSSI=%d dBm SNR=%s%d.%d dB SF=%d status=OK\r\n",
-               (unsigned long)seq, (unsigned long)upMs,
-               rssiDbm, (snrTenths < 0) ? "-" : "",
-               snrAbs / 10, snrAbs % 10, SF_FIXED);
+    if (rssiDbm >= -30)  return 100;
+    if (rssiDbm <= -123) return 0;
+    return ((rssiDbm + 123) * 100) / 93;
+}
+
+static void printMeasOk(uint32_t seq, int rssiDbm, bool haveCellToGw, int cellToGwLevel)
+{
+    int gwToCellLevel = rssiToLevel(rssiDbm);
+    if (haveCellToGw) {
+        formatLine("[%03lu]:->%d%%,<-%d%%\r\n",
+                   (unsigned long)seq, gwToCellLevel, cellToGwLevel);
+    } else {
+        formatLine("[%03lu]:->%d%%,<-N/A\r\n",
+                   (unsigned long)seq, gwToCellLevel);
+    }
     Serial.print(lineBuf);
 }
 
-static void printMeasNoAck(uint32_t seq, uint32_t upMs)
+static void printMeasNoAck(uint32_t seq)
 {
-    formatLine("[MEAS] #%04lu up=%lums RSSI=N/A SNR=N/A SF=%d status=NO_ACK\r\n",
-               (unsigned long)seq, (unsigned long)upMs, SF_FIXED);
+    formatLine("[%03lu]:->N/A,<-N/A\r\n",
+               (unsigned long)seq);
     Serial.print(lineBuf);
 }
 
@@ -333,9 +357,10 @@ static void doMeasurement(void)
     radio.standby();
 
     downlinkLen = sizeof(downlinkData);
+    memset(&eventDown, 0, sizeof(eventDown));
     int16_t state = node.sendReceive(payload, sizeof(payload), UPLINK_FPORT,
                                      downlinkData, &downlinkLen,
-                                     UPLINK_CONFIRMED, NULL, NULL);
+                                     UPLINK_CONFIRMED, NULL, &eventDown);
 
     if (state > 0) {
         /* Downlink/ACK recibido: leer métricas PHY INMEDIATAMENTE,
@@ -346,13 +371,30 @@ static void doMeasurement(void)
         int rssiDbm   = roundToInt(rssiF);
         int snrTenths = roundToTenths(snrF);
 
-        printMeasOk(gMeasCount, millis(), rssiDbm, snrTenths);
+        /* Si el gateway envio un downlink de aplicacion (fPort 2, 4 bytes),
+         * interpretar el RSSI del uplink que el gateway midio. */
+        bool haveCellToGw = false;
+        int  cellToGwLevel = 0;
+        if (downlinkLen >= DL_PAYLOAD_LEN && eventDown.fPort == DL_FPORT) {
+            uint8_t echo   = downlinkData[0];
+            int8_t  rssiGw = (int8_t)downlinkData[1];
+            int16_t snr10  = (int16_t)((uint16_t)downlinkData[2] |
+                                       ((uint16_t)downlinkData[3] << 8));
+            (void)echo;   /* eco del contador del uplink (asociacion) */
+            cellToGwLevel = rssiToLevel((int)rssiGw);
+            haveCellToGw = true;
+            debug("[DL] app fPort=%d len=%u echo=%u rssi=%d snr10=%d\r\n",
+                  (int)eventDown.fPort, (unsigned)downlinkLen,
+                  (unsigned)echo, (int)rssiGw, (int)snr10);
+        }
+
+        printMeasOk(gMeasCount, rssiDbm, haveCellToGw, cellToGwLevel);
         debug("[DL] ACK/downlink port=%d len=%u rxWin=%d\r\n",
               UPLINK_FPORT, (unsigned)downlinkLen, (int)state);
         saveSessionThrottled();
     } else if (state == RADIOLIB_ERR_NONE) {
         /* Uplink enviado sin downlink (sin ACK) */
-        printMeasNoAck(gMeasCount, millis());
+        printMeasNoAck(gMeasCount);
         debug("[DL] No downlink received (ACK timeout)\r\n");
         saveSessionThrottled();
     } else {

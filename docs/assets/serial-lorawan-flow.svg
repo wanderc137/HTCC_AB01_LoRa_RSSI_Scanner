@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 620" font-family="Inter,sans-serif">
 <rect width="1100" height="620" rx="24" fill="#05070c"/>
 <text x="56" y="76" fill="#22D3EE" font-size="16" font-family="JetBrains Mono,monospace" letter-spacing="3">CICLO DE MEDICIÓN · CADA 30 SEGUNDOS</text>
-<text x="56" y="126" fill="#e8edf6" font-size="38" font-weight="700">Un uplink confirmado, una lectura</text>
+<text x="56" y="126" fill="#e8edf6" font-size="38" font-weight="700">Doble medición en cada ciclo</text>
 <g font-size="17">
 <rect x="56" y="190" width="220" height="130" rx="16" fill="#0b1622" stroke="#22D3EE" stroke-width="2"/>
 <text x="166" y="238" text-anchor="middle" fill="#e8edf6" font-weight="700">1 · Enviar</text>
@@ -17,12 +17,12 @@
 <text x="714" y="295" text-anchor="middle" fill="#9db4bd">antes de sleep</text>
 <rect x="878" y="190" width="170" height="130" rx="16" fill="#0b1622" stroke="#22D3EE" stroke-width="2"/>
 <text x="963" y="238" text-anchor="middle" fill="#e8edf6" font-weight="700">4 · Imprimir</text>
-<text x="963" y="270" text-anchor="middle" fill="#9db4bd">[MEAS] ...</text>
+<text x="963" y="270" text-anchor="middle" fill="#9db4bd">[NNN]:-&gt;XX%,&lt;-YY%</text>
 <text x="963" y="295" text-anchor="middle" fill="#9db4bd">115200 8N1</text>
 </g>
 <path d="M276 255 H320 M550 255 H594 M824 255 H868" stroke="#22D3EE" stroke-width="4"/>
 <rect x="56" y="390" width="992" height="160" rx="16" fill="#0b1622" stroke="rgba(148,190,200,.18)"/>
 <text x="86" y="430" fill="#22D3EE" font-size="15" font-family="JetBrains Mono,monospace">SALIDA SERIAL</text>
-<text x="86" y="470" fill="#e8edf6" font-size="18" font-family="JetBrains Mono,monospace">[MEAS] #0001 up=3434ms RSSI=-24 dBm SNR=10.0 dB SF=7 status=OK</text>
-<text x="86" y="510" fill="#9db4bd" font-size="16">Si no hay ACK: status=NO_ACK y RSSI/SNR = N/A. La radio duerme; el MCU sigue alimentado por USB.</text>
+<text x="86" y="470" fill="#e8edf6" font-size="18" font-family="JetBrains Mono,monospace">[001]:-&gt;100%,&lt;-94%</text>
+<text x="86" y="510" fill="#9db4bd" font-size="16">Sin ACK: -&gt;N/A; sin downlink app fPort 2: &lt;-N/A. La radio duerme; el MCU sigue alimentado por USB.</text>
 </svg>

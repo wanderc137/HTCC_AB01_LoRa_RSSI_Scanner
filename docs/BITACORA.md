@@ -1,118 +1,81 @@
-# Bitácora del proyecto — HTCC_AB01_LoRa_RSSI_Scanner
+# Bitácora — HTCC_AB01_LoRa_RSSI_Scanner
 
-Registro de problemas encontrados, enfoques descartados, decisiones técnicas y lecciones aprendidas durante el desarrollo y auditoría del medidor portátil de cobertura LoRaWAN sobre Heltec CubeCell HTCC-AB01.
+Registro de decisiones, tropiezos y verificaciones del medidor portátil de cobertura LoRaWAN.
 
----
+## 1. Objetivo y contexto
 
-## 1. Problemas encontrados y cómo se resolvieron
+- Medir cobertura LoRaWAN caminando una faena minera.
+- Un compañero lleva el gateway **Milesight UG56** con power bank y su Network Server embebido.
+- El usuario camina con una **Heltec CubeCell HTCC-AB01** conectada por USB-OTG a un teléfono Android, que la alimenta y lee el serial.
+- La placa debe reportar la intensidad de señal cada 30 s por el puerto serial a 115200 8N1.
 
-### 1.1 Error **-1116** del Milesight UG56 por `DevNonce` reiniciado tras reset
+## 2. Primera versión (v1.0): medición de bajada
 
-- **Síntoma**: el nodo se une una vez, pero tras un reset (o corte de alimentación USB) el UG56 rechaza los nuevos joins con error -1116: el `DevNonce` vuelve a empezar y el servidor lo considera repetido (protección anti-replay).
-- **Causa**: la sesión OTAA y el contador de nonces de RadioLib viven en RAM; tras reset se pierden y `activateOTAA()` arranca de nuevo desde el mismo valor.
-- **Solución**: persistencia en EEPROM emulada en offset 64:
-  - magic `0x5A 0x5B` = nonces + sesión completa; magic `0x5B 0x00` = solo nonces.
-  - La sesión completa se guarda tras join exitoso y cada 10 uplinks (`saveSessionThrottled()`).
-  - Los **nonces se guardan siempre que un join falla** (`saveNoncesToEeprom()`), de modo que el `DevNonce` avanza aunque el servidor no haya aceptado el join.
-  - Al arrancar, `loadSession()` restaura y `activateOTAA()` devuelve `SESSION_RESTORED` sin re-join.
-- **Estado**: resuelto y verificado en auditoría (sin incidencias).
+### Decisiones
 
-### 1.2 Serial corrupto por `snprintf` del core CubeCell (`tiny-printf`)
+- **AU915 sub-banda 2**, **OTAA**, **Clase A**, **SF7 fijo (DR5)**, **ADR OFF**, dwell time OFF, TX 14 dBm.
+- **RadioLib 7.7.1** con `LoRaWANNode` y `SX1262`.
+- Uplink **confirmado** cada 30 s en `fPort 1` con payload de 1 byte (contador) para obtener un ACK/downlink y medir el RSSI/SNR de recepción del nodo.
+- Lectura de `radio.getRSSI()` y `radio.getSNR()` **inmediatamente** al volver de `node.sendReceive()` y antes de `radio.sleep()`.
+- Sin deep sleep del MCU: la placa se alimenta por USB y el puerto serial debe permanecer estable.
+- Sesión y nonces persistidos en EEPROM emulada (offset 64, magics `0x5A`/`0x5B`, layout compatible con `HTCC_AB01_AMG8833_Thermal`).
 
-- **Síntoma observado en campo**: las líneas `[MEAS]` con formatos `%lu` o `%s` salían corruptas/mal formateadas al usar `snprintf`/`Serial.printf` del core.
-- **Causa**: el core CubeCell enlaza `--wrap=snprintf` a una implementación *tiny-printf* que no maneja correctamente `%lu`/`%s` (y tampoco `%f`).
-- **Solución**:
-  - `formatLine()` usa `vsnprintf()` de libc/newlib directamente sobre el buffer estático `lineBuf[128]`, y luego `Serial.print(lineBuf)`.
-  - Los valores RSSI/SNR se redondean con `roundToInt()` / `roundToTenths()` a enteros y se imprimen con `%d`, sin `%f`.
-- **Estado**: resuelto. **No reemplazar** este helper por `snprintf`/`printf` del core.
+### Tropiezos y correcciones
 
-### 1.3 RSSI/SNR disponible solo inmediatamente tras la recepción
+1. **Serial corrupto con `%lu` y `%s`**: el core CubeCell 1.4.0 envuelve `snprintf` con tiny-printf (`--wrap=snprintf`). Se reemplazó por `formatLine()` con `vsnprintf` de newlib sobre un buffer estático de 128 bytes.
+2. **Error `-1116` del UG56 (DevNonce repetido)**: al reiniciar sin persistencia se repetía el join. Se guardaron sesión y nonces en EEPROM; los nonces se guardan incluso cuando un join falla y la sesión tras join exitoso y cada 10 uplinks.
+3. **RSSI/SNR inválidos tras `radio.sleep()`**: se leen antes de dormir la radio, justo al recibir el ACK.
+4. **Reintentos y backoff**: re-join OTAA con backoff 10→20→40→80→120 s; reintento de `radio.begin()`/`beginOTAA()` cada 5 s; `scanGuard = 200`.
 
-- **Causa**: `radio.getRSSI()`/`radio.getSNR()` leen registros de la capa PHY del SX1262; si se llama `radio.sleep()` (o se inicia otro ciclo) antes de leer, el valor se pierde o queda indefinido.
-- **Solución**: en `doMeasurement()`, cuando `sendReceive() > 0`, se leen `getRSSI()` y `getSNR()` **inmediatamente** y recién después se llama `radio.sleep()`.
+### Verificación v1.0
 
-### 1.4 Bug de temporizadores ×100 del stack nativo CubeCell
+- Compilación y carga con `arduino-cli` FQBN `CubeCell:CubeCell:CubeCell-Board` por `/dev/ttyUSB0`; imagen ~86 KB.
+- Se enroló el nodo en el NS embebido del UG56 y se verificó sesión restaurada tras reinicio y mediciones con ACK.
+- La salida de campo se simplificó posteriormente: los logs de arranque y diagnóstico quedaron silenciados (`debug()` no-op) para entregar solo una línea por medición.
 
-- **Contexto**: proyecto de referencia con el SDK nativo documentó un problema de timers ×100 en el core CubeCell.
-- **Solución**: aunque este firmware usa RadioLib, se fija `node.scanGuard = 200` como mitigación preventiva.
+## 3. Segunda versión (v1.1): doble medición
 
-### 1.5 Join fallido bloqueaba la visibilidad del ciclo
+### Necesidad
 
-- **Causa**: si no hay gateway o credenciales aún no reconocidas, un join síncrono en bucle impediría ver el estado.
-- **Solución**: `tryJoin()` con **backoff exponencial** (10 → 20 → 40 → 80 → 120 s) no bloqueante vía `gNextJoinAt` en `loop()`. El ciclo de medición sigue corriendo y los errores se ven en el serial (`[ERR] Uplink failed: NOT_JOINED`), manteniendo al operador informado.
+El usuario pidió medir también la señal del sentido inverso: ver en el teléfono algo como `[001]:->100%,<-94%`, donde `->` es gateway→CubeCell y `<-` es CubeCell→gateway. El ACK estándar de LoRaWAN no transporta el RSSI con que el gateway recibió el uplink, así que no basta con el firmware del nodo.
 
-### 1.6 Inicialización de radio/node sin recuperación
+### Solución implementada
 
-- **Causa**: una falla transitoria de SPI/SX1262 dejaría el nodo muerto.
-- **Solución**: `while` de reintento cada `RADIO_RETRY_MS` (5 s) en `setup()` tanto para `radio.begin()` como para `node.beginOTAA(...)`, con log del código de error traducido.
+- Se habilitó **Node-RED 3.0.2** en el UG56 (puerto 1880) con el plugin Milesight (`LoRa Input`, `LoRa Output`).
+- Flujo `RSSI Scanner bidireccional`:
+  1. `LoRa Input` recibe los uplinks del NS embebido (MQTT interno).
+  2. Una función filtra el DevEUI del nodo y `fport == 1`, extrae `rssi`/`snr` del uplink y arma un payload de 4 bytes:
+     - byte 0: eco del contador del uplink;
+     - byte 1: RSSI del uplink (`int8`, dBm);
+     - bytes 2–3: SNR×10 (`int16` little-endian).
+  3. `LoRa Output` encola ese payload como downlink de aplicación en `fPort 2`, `confirmed: false`.
+- Firmware:
+  - Constantes `DL_FPORT = 2`, `DL_PAYLOAD_LEN = 4`.
+  - Llama `sendReceive(..., &eventDown)` y, si el downlink recibido es `fPort 2` con al menos 4 bytes, parsea RSSI/SNR del uplink.
+  - Calcula porcentajes con `rssiToLevel()` (100% ≥ -30 dBm; 0% ≤ -123 dBm; lineal entre ambos).
+  - Formato final pedido por el usuario: `[%03lu]:->%d%%,<-%d%%\r\n`; variantes `<-N/A` y `->N/A`.
+  - La versión actual muestra `->` con el RSSI del downlink/ACK medido por el nodo y `<-` con el RSSI del uplink que devuelve Node-RED.
 
-### 1.7 Drift en el intervalo de 30 s
+### Tropiezos y decisiones de v1.1
 
-- **Causa**: `delay(30000)` acumularía el tiempo de TX/RX y de ejecución.
-- **Solución**: `gNextMeasureAt += MEASURE_INTERVAL_MS` con comparación `int32_t` tolerante a wrap de `millis()`, y resincronización si el ciclo se excedió (`gNextMeasureAt = millis() + MEASURE_INTERVAL_MS`).
+- **Intentar obtener el RSSI del uplink desde el ACK**: descartado; el ACK MAC no lleva métricas de recepción del gateway. Fue necesario un downlink de aplicación y una integración (Node-RED) en el gateway.
+- **Retardo de un ciclo**: el nodo Clase A solo abre RX tras su uplink; el downlink de aplicación que arma Node-RED puede llegar en el mismo ciclo o en el siguiente. Se documenta que `<-` normalmente corresponde al uplink anterior y se incluye el eco del contador para trazabilidad.
+- **Formato serial**: se probaron versiones más largas (`#0002 ->100% <-100%` y `FUERZA`); el usuario prefirió la línea corta `[001]:->100%,<-94%`, que es la que quedó en el firmware y en la documentación.
+- **Logs**: se mantuvo `debug()` como no-op para que la app serial muestre solo una línea por ciclo.
 
----
+### Verificación v1.1
 
-## 2. Vías o enfoques descartados
+- Se verificó el flujo en el gateway y se capturaron líneas reales por serial, por ejemplo `[002]:->100%,<-87%` (y previamente `[002]:->100%,<-100%`, `[003]:->100%,<-100%`).
+- Se probó el comportamiento con gateway reiniciado y placa conectada al teléfono; el NS embebido y Node-RED levantan con el gateway y el nodo restaura su sesión desde EEPROM.
+- Con el gateway activo y el flujo desplegado, el nodo muestra ambos porcentajes; si no llega ACK, `[NNN]:->N/A,<-N/A`; si llega ACK pero no el downlink de aplicación, `<-N/A`.
 
-| Enfoque | Por qué se descartó |
-|---|---|
-| **SDK nativo `LoRaWan_APP.h`** | No expone cómodamente los buffers de nonces/sesión para persistirlos en EEPROM, ni el manejo explícito de `setBufferSession`/`getRSSI` sobre `sendReceive()`. Se prefirió RadioLib 7.7.1 por control fino y portabilidad. |
-| **Deep sleep del MCU** | La placa se alimenta por USB desde el teléfono y debe mantener el UART/CP2102 activo para que la app Android siga leyendo. El deep sleep cortaría el serial. Solo se duerme el radio (`radio.sleep()`). |
-| **Uplink no confirmado + downlink periódico** | Sin uplink confirmado no hay garantía de ACK MAC en RX1; la medición necesita un downlink provocado por cada uplink. Con Clase A, el uplink confirmado es la forma más simple y determinista de forzar respuesta. |
-| **ABP** | Se requería OTAA (identidad del nodo ya enrolada en el UG56, misma `credentials.h` del proyecto de referencia). ABP exige gestionar frame counters manualmente y no aporta ventaja aquí. |
-| **ADR ON / SF adaptativo** | Para comparar cobertura punto a punto se necesita un enlace constante. SF fijo (SF7) y ADR OFF eliminan una variable; el objetivo es medir el borde de cobertura con SF7, no maximizar alcance. |
-| **Payload con timestamp/sensores** | El objetivo es solo cobertura; payload mínimo de 1 byte reduce tiempo en aire y simplifica el decoder. |
-| **`snprintf`/`printf` estándar del core** | Bug tiny-printf documentado (ver 1.2). |
-| **`String` de Arduino** | Fragmentación de heap en un MCU de 16 KB; se usan buffers estáticos. |
-| **`%f` en la salida serial** | No soportado por la librería de printf mínima del core; se evita con redondeo entero. |
-| **Guardar sesión en cada uplink** | Desgaste innecesario de flash emulada; guardar cada 10 uplinks es suficiente para el frame counter sin sacrificar durabilidad. |
-| **RSSI del gateway (uplink) en lugar del nodo** | El objetivo es un medidor portátil autónomo que muestre la cobertura en el propio teléfono sin depender de la UI del gateway; además mide el enlace de bajada que es el que se necesita para downlinks de Clase A. |
-| **Leer `downlinkLen` desde el valor de retorno de `sendReceive()`** | `sendReceive()` devuelve el número de ventana RX (> 0), no la longitud del downlink; la longitud real llega por el puntero `&downlinkLen`. Usar el retorno como longitud fue un bug típico evitado en auditoría. |
-| **`setTCXO()`** | La HTCC-AB01 usa cristal de 32 MHz integrado en el SiP, no TCXO. Llamarlo sería incorrecto. |
+## 4. Límites y trabajo pendiente
 
----
+- La escala de porcentaje es lineal y aproximada sobre RSSI (-30 a -123 dBm), no una medición calibrada en dBm/dB.
+- `->` depende de recibir ACK/downlink; sin ACK no hay señal que medir.
+- `<-` depende de Node-RED y del downlink de aplicación `fPort 2`; hay retardo típico de un ciclo.
+- El firmware no valida el eco del contador contra el uplink actual; el eco viaja en el payload para trazabilidad.
+- SF7 fijo y ADR OFF hacen las mediciones comparables en el borde, pero no representan el comportamiento adaptativo de la red.
+- No hay OTA ni configuración por serial; cambios de formato de downlink requieren actualizar firmware y flujo Node-RED.
+- Pendiente: pruebas de recorrido extensas con registro sistemático y, si se necesita, línea de diagnóstico opcional con RSSI/SNR crudos.
 
-## 3. Decisiones técnicas y justificación
-
-1. **RadioLib 7.7.1** y no versiones anteriores: `LoRaWANNode` maduro para ASR650x/SX1262, soporte AU915 sub-banda, `sendReceive()` con downlink y devolución de ventana RX.
-2. **AU915 sub-banda 2 (canales 8–15)**: coincide con la configuración del Milesight UG56 en terreno (join 915.9/916.1/916.3 MHz). `RF_FREQUENCY = 916100000` se deja solo como referencia informativa del canal 9.
-3. **DR5 = SF7/BW125/CR4/5**: data rate fijo para comparabilidad. `DR_SF7 = 5` es el índice correcto en AU915.
-4. **TX 14 dBm**: valor conservador y compatible con la placa (sin PA externo) y con las pruebas previas del nodo en el UG56.
-5. **`setDio2AsRfSwitch(true)`**: asegura la conmutación de antena TX/RX del SX1262 (en RadioLib 7.7.1 es redundante porque `begin()` ya lo hace, pero se deja explícito e inofensivo).
-6. **Config duplicada en `setup()` y `applyNodeConfig()`**: `setADR(false)` y `setDwellTime(false)` se aplican antes del join y se re-aplican tras join/restauración. Es intencional y sin efecto adverso.
-7. **Dwell Time OFF**: la sub-banda AU915 no requiere limitación de dwell para este uso y SF7 con payload de 1 byte ya tiene aire mínimo (~50 ms).
-8. **`EEPROM.begin(512)` y `#error` de tamaño**: la EEPROM emulada del core admite hasta 768 B; se reservan 512 B y se valida en compilación que `SESS_SESSION_OFF + SESSION_BUF_SIZE` quepa. Offset 64 deja libre la zona baja usada por convenciones del core.
-9. **Magics `0x5A`/`0x5B`**: dos bytes para distinguir tres estados (sesión completa / solo nonces / vacío) y detectar bloques corruptos o de versiones anteriores.
-10. **Uplink confirmado, fPort 1, 1 byte contador**: el contador permite verificar en el NS que los uplinks llegan en orden y detectar huecos; el `wrap & 0xFF` evita crecer el payload.
-11. **`decoder.js` con `decodeUplink` + `Decode`**: compatibilidad con ChirpStack v4/TTN v3 y ChirpStack v3 sin mantener dos archivos.
-12. **Buffers estáticos**: `downlinkData[256]`, `lineBuf[128]` y arrays `static` en `loadSession()` (no en stack del loop) para minimizar uso de RAM y evitar heap.
-13. **Sin parser de downlink**: superficie de ataque mínima; el único dato necesario del downlink es su llegada. Se documenta explícitamente que no hay comandos.
-14. **`credentials.example.h` con guard `CREDENTIALS_H` compartido**: si alguien incluye ambos archivos por error, gana el primero; la plantilla usa ceros y `credentials.h` está en `.gitignore`.
-
----
-
-## 4. Lecciones aprendidas (aplicables a futuros nodos)
-
-1. **Persistir siempre los nonces antes de reintentar un join**: el `DevNonce` es estado crítico para servidores estrictos como el NS embebido del UG56. Un reset sin persistencia produce rechazos -1116 difíciles de diagnosticar.
-2. **Leer RSSI/SNR antes de dormir el radio**: los registros PHY del SX1262 no sobreviven a `sleep()`. Hacerlo en la misma rama que detecta el downlink.
-3. **Cuidado con las funciones `printf` del core CubeCell**: `--wrap=snprintf` a tiny-printf rompe `%lu`/`%s`. Usar `vsnprintf` directo a buffer estático y evitar `%f`.
-4. **El retorno de `sendReceive()` no es la longitud del downlink**: es la ventana RX; la longitud se obtiene por el parámetro in/out (`downlinkLen` inicializado al tamaño del buffer).
-5. **Persistencia de sesión + decodificador robusto**: `stateDecode()` hace los logs interpretables en campo sin necesidad de buscar códigos en la documentación de RadioLib.
-6. **Diseñar para el modo de operación real**: al ser un equipo alimentado por USB desde un teléfono, **no** hay que obsesionarse con deep sleep; el cuello es el serial y el consumo del teléfono. En cambio el radio sí debe dormir entre ciclos.
-7. **Comparabilidad de mediciones**: fijar SF, ADR OFF, dwell OFF y potencia; cualquier cambio en el gateway (potencia/antena) cambia los RSSI medidos y obliga a recalibrar la interpretación.
-8. **No confundir `NO_ACK` con "uplink perdido"**: en Clase A, `NO_ACK` indica que no llegó downlink al nodo; el uplink pudo perfectamente haber sido recibido por el gateway. Para el scanner es el indicador de borde de cobertura de bajada.
-9. **`gNextMeasureAt` con `int32_t`**: las restas con cast firmado resisten el wrap de `millis()` y evitan cuelgues a largo plazo.
-10. **Prueba en banco antes de terreno**: con RSSI > -80 dBm se valida radio, antena, join y ACK en minutos; ahorra horas de diagnóstico en faena.
-11. **Seguridad desde el diseño**: claves reales solo en `credentials.h` gitignored, plantilla con ceros y documentación con placeholders; sin comandos downlink que amplíen la superficie de ataque.
-12. **No transmitir sin antena** y verificar conector IPEX: causa frecuente de RSSI anómalamente bajo o daño del SX1262.
-
----
-
-## 5. Verificación y estado final
-
-- **Auditoría**: `AUDIT_REPORT.md` — 42 ítems evaluados, 0 incidencias, resultado **APROBADO**.
-- **Métricas estimadas**: RAM ~3072/16384 B (19 %), Flash ~70000/131072 B (53 %).
-- **Compilación**: `arduino-cli compile --fqbn CubeCell:CubeCell:CubeCell-Board` (core CubeCell 1.4.0, RadioLib 7.7.1).
-- **Pruebas funcionales definidas en PLAN.md**: join inicial, medición con ACK (`status=OK`), medición sin ACK (`status=NO_ACK`), restauración de sesión tras reset, estabilidad serial 10 min, manejo de join fallido con backoff.
-- **Pendiente/campo**: calibrar orientación de antena y documentar valores típicos por zona con el UG56 real en la faena.

@@ -1,0 +1,55 @@
+[
+  {
+    "id": "tab_rssi",
+    "type": "tab",
+    "label": "RSSI Scanner bidireccional",
+    "disabled": false,
+    "info": "Devuelve RSSI/SNR del uplink en downlink fPort 2"
+  },
+  {
+    "id": "lora_in",
+    "type": "LoRa Input",
+    "z": "tab_rssi",
+    "name": "LoRa Input (NS embebido)",
+    "x": 160,
+    "y": 120,
+    "wires": [
+      [
+        "fn_build"
+      ]
+    ]
+  },
+  {
+    "id": "fn_build",
+    "type": "function",
+    "z": "tab_rssi",
+    "name": "Filtrar DevEUI + armar 4 bytes",
+    "func": "const DEVEUI = '0102030405060708';\nif (!msg || String(msg.deveui || '').toUpperCase() !== DEVEUI) return null;\nif (Number(msg.fport) !== 1) return null;\nlet rssi = Number(msg.rssi);\nlet snr = Number(msg.snr);\nif (!isFinite(rssi)) rssi = -128;\nif (!isFinite(snr)) snr = 0;\nrssi = Math.max(-128, Math.min(127, Math.round(rssi)));\nlet snr10 = Math.max(-32768, Math.min(32767, Math.round(snr * 10)));\nlet p = msg.payload;\nlet buf;\nif (Buffer.isBuffer(p)) buf = p;\nelse buf = Buffer.from(String(p || ''), 'base64');\nlet counter = buf.length > 0 ? buf[0] : (Number(msg.fcnt) & 0xff);\nlet out = Buffer.alloc(4);\nout.writeUInt8(counter & 0xff, 0);\nout.writeInt8(rssi, 1);\nout.writeInt16LE(snr10, 2);\nmsg.payload = out.toString('hex');\nreturn msg;",
+    "outputs": 1,
+    "noerr": 0,
+    "initialize": "",
+    "finalize": "",
+    "libs": [],
+    "x": 420,
+    "y": 120,
+    "wires": [
+      [
+        "lora_out"
+      ]
+    ]
+  },
+  {
+    "id": "lora_out",
+    "type": "LoRa Output",
+    "z": "tab_rssi",
+    "name": "Downlink RSSI/SNR fPort 2",
+    "eui": "0102030405060708",
+    "payloadType": "hex",
+    "payload": "",
+    "confirmed": false,
+    "port": 2,
+    "x": 720,
+    "y": 120,
+    "wires": []
+  }
+]

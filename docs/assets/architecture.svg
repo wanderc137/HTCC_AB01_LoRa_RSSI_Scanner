@@ -12,18 +12,18 @@
 <defs><marker id="a" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0 0 L10 5 L0 10 z" fill="#22D3EE"/></marker></defs>
 <rect x="430" y="220" width="270" height="170" rx="18" fill="#0b1622" stroke="url(#g)" stroke-width="2"/>
 <text x="565" y="270" text-anchor="middle" fill="#e8edf6" font-size="23" font-weight="700">Heltec CubeCell</text>
-<text x="565" y="300" text-anchor="middle" fill="#9db4bd" font-size="17">HTCC-AB01 · ASR6502</text>
+<text x="565" y="300" text-anchor="middle" fill="#9db4bd" font-size="17">HTCC-AB01 · ASR6501</text>
 <text x="565" y="326" text-anchor="middle" fill="#9db4bd" font-size="17">SX1262 · RadioLib 7.7.1</text>
-<text x="565" y="358" text-anchor="middle" fill="#22D3EE" font-size="15" font-family="JetBrains Mono,monospace">[MEAS] RSSI SNR OK/NO_ACK</text>
+<text x="565" y="358" text-anchor="middle" fill="#22D3EE" font-size="15" font-family="JetBrains Mono,monospace">[001]:-&gt;100%,&lt;-94%</text>
 <path d="M700 305 H810" stroke="#22D3EE" stroke-width="4" marker-end="url(#a)"/>
 <rect x="820" y="220" width="290" height="170" rx="18" fill="#0b1622" stroke="#22D3EE" stroke-width="2"/>
 <text x="965" y="270" text-anchor="middle" fill="#e8edf6" font-size="23" font-weight="700">Milesight UG56</text>
 <text x="965" y="300" text-anchor="middle" fill="#9db4bd" font-size="17">gateway + NS embebido</text>
 <text x="965" y="326" text-anchor="middle" fill="#9db4bd" font-size="17">power bank · compañero</text>
-<text x="965" y="358" text-anchor="middle" fill="#22D3EE" font-size="15" font-family="JetBrains Mono,monospace">downlink ACK medido</text>
+<text x="965" y="358" text-anchor="middle" fill="#22D3EE" font-size="15" font-family="JetBrains Mono,monospace">NS + Node-RED embebido</text>
 <path d="M965 390 C965 470 565 470 565 400" fill="none" stroke="#5B7C99" stroke-width="3" stroke-dasharray="9 8" marker-end="url(#a)"/>
-<text x="760" y="480" text-anchor="middle" fill="#9db4bd" font-size="15">ACK / downlink en SF7 · se mide RSSI y SNR al recibir</text>
+<text x="760" y="480" text-anchor="middle" fill="#9db4bd" font-size="15">ACK bajada + downlink fPort 2 · RSSI del uplink devuelto por el gateway</text>
 <rect x="72" y="530" width="1038" height="78" rx="14" fill="#0b1622" stroke="rgba(148,190,200,.18)"/>
 <text x="100" y="565" fill="#22D3EE" font-size="15" font-family="JetBrains Mono,monospace">OTAA · Clase A · SF7 fijo · ADR OFF · EEPROM de sesión</text>
-<text x="100" y="592" fill="#9db4bd" font-size="15">Cada 30 s: uplink confirmado → ACK → lectura inmediata → línea serial → radio.sleep()</text>
+<text x="100" y="592" fill="#9db4bd" font-size="15">Cada 30 s: uplink confirmado → ACK + fPort 2 → -&gt;% / &lt;-% → línea serial → radio.sleep()</text>
 </svg>
